@@ -1,0 +1,56 @@
+{
+  "name": "mapphoto",
+  "version": "0.1.0",
+  "description": "Open-source Windows desktop app that plots your geotagged photos on an interactive world map so you can browse and archive your travels.",
+  "main": "src/main/main.js",
+  "author": "HdyT92",
+  "license": "GPL-3.0",
+  "homepage": "https://github.com/HdyT92/mapPhoto",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/HdyT92/mapPhoto.git"
+  },
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "dev": "electron . --dev",
+    "dist": "electron-builder",
+    "dist:win": "electron-builder --win nsis portable",
+    "pack": "electron-builder --dir"
+  },
+  "dependencies": {
+    "exifr": "^7.1.3",
+    "leaflet": "^1.9.4",
+    "leaflet.markercluster": "^1.5.3"
+  },
+  "devDependencies": {
+    "electron": "^43.4.0",
+    "electron-builder": "^26.15.3"
+  },
+  "build": {
+    "appId": "com.hdyt92.mapphoto",
+    "productName": "MapPhoto",
+    "files": [
+      "src/**/*",
+      "node_modules/**/*",
+      "package.json"
+    ],
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "win": {
+      "target": [
+        { "target": "nsis", "arch": ["x64"] },
+        { "target": "portable", "arch": ["x64"] }
+      ],
+      "artifactName": "${productName}-${version}-${arch}-setup.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true
+    }
+  }
+}

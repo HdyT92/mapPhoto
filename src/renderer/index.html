@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta http-equiv="Content-Security-Policy"
+      content="default-src 'self'; img-src 'self' mapphoto: data: https://*.tile.openstreetmap.org; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' mapphoto: https://*.tile.openstreetmap.org;" />
+<title>MapPhoto</title>
+<link rel="stylesheet" href="../../node_modules/leaflet/dist/leaflet.css" />
+<link rel="stylesheet" href="../../node_modules/leaflet.markercluster/dist/MarkerCluster.css" />
+<link rel="stylesheet" href="../../node_modules/leaflet.markercluster/dist/MarkerCluster.Default.css" />
+<link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div id="app">
+    <header id="toolbar">
+      <div class="brand">
+        <span class="brand-mark">🗺️</span>
+        <span class="brand-name">MapPhoto</span>
+      </div>
+      <div class="actions">
+        <button id="btn-open-photos" class="btn btn-primary">Open Photos…</button>
+        <button id="btn-open-folder" class="btn">Open Folder…</button>
+        <button id="btn-clear" class="btn btn-ghost">Clear</button>
+      </div>
+      <div class="stats" id="stats"></div>
+    </header>
+
+    <main id="content">
+      <aside id="sidebar">
+        <div class="sidebar-section">
+          <h2>On the map <span id="count-located" class="pill">0</span></h2>
+          <ul id="list-located" class="photo-list"></ul>
+        </div>
+        <div class="sidebar-section">
+          <h2>No location data <span id="count-unlocated" class="pill">0</span></h2>
+          <ul id="list-unlocated" class="photo-list"></ul>
+        </div>
+      </aside>
+
+      <div id="map-wrap">
+        <div id="map"></div>
+        <div id="drop-hint">
+          <p><strong>Drag &amp; drop</strong> photos or a folder here</p>
+          <p class="muted">or use "Open Photos…" / "Open Folder…" above</p>
+        </div>
+        <div id="loading" class="hidden">Reading photo locations…</div>
+      </div>
+    </main>
+  </div>
+
+  <script src="../../node_modules/leaflet/dist/leaflet.js"></script>
+  <script src="../../node_modules/leaflet.markercluster/dist/leaflet.markercluster.js"></script>
+  <script src="./renderer.js"></script>
+</body>
+</html>
