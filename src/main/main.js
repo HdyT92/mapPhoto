@@ -3,11 +3,68 @@ const path = require('path');
 const fs = require('fs/promises');
 const fss = require('fs');
 const exifr = require('exifr');
+const sharp = require('sharp');
+const heicConvert = require('heic-convert');
 
 // Extensions we will attempt to read location/date metadata from.
 const SUPPORTED_EXTENSIONS = new Set([
   '.jpg', '.jpeg', '.tif', '.tiff', '.heic', '.heif', '.png', '.webp'
 ]);
+
+// Chromium cannot decode these directly in an <img> tag (no built-in
+// HEIC/HEIF codec), so they always go through heic-convert first.
+const HEIC_EXTENSIONS = new Set(['.heic', '.heif']);
+
+// Small bounded cache of rendered (converted + resized) photo bytes, keyed
+// by "<path>|<variant>". Avoids re-decoding the same photo every time it's
+// requested (sidebar thumbnail, map marker, popup can all ask for it).
+const renderCache = new Map();
+const RENDER_CACHE_LIMIT = 400;
+
+function cacheRenderedPhoto(key, buffer) {
+  if (renderCache.size >= RENDER_CACHE_LIMIT) {
+    renderCache.delete(renderCache.keys().next().value);
+  }
+  renderCache.set(key, buffer);
+}
+
+/**
+ * Produces browser-renderable JPEG bytes for any supported photo format,
+ * downscaled to a sane cap. This is necessary (not just an optimization):
+ * Chromium's <img> has no HEIC/HEIF or TIFF decoder, so serving those
+ * formats' raw bytes silently fails to render - which is why photos taken
+ * on an iPhone (HEIC by default) previously showed as broken images in the
+ * sidebar and popups. JPEG/PNG/WebP are re-encoded too, both for a
+ * consistent size cap on large camera originals and because many photos
+ * simply have no embedded EXIF thumbnail to fall back on.
+ */
+async function renderPhoto(filePath, variant) {
+  const cacheKey = `${filePath}|${variant}`;
+  const cached = renderCache.get(cacheKey);
+  if (cached) return cached;
+
+  const maxDimension = variant === 'thumb' ? 320 : 1920;
+  const quality = variant === 'thumb' ? 78 : 88;
+  const ext = path.extname(filePath).toLowerCase();
+
+  let pipeline;
+  if (HEIC_EXTENSIONS.has(ext)) {
+    const inputBuffer = await fs.readFile(filePath);
+    const jpegBuffer = await heicConvert({ buffer: inputBuffer, format: 'JPEG', quality: 0.92 });
+    pipeline = sharp(Buffer.from(jpegBuffer));
+  } else {
+    pipeline = sharp(filePath);
+  }
+
+  const outBuffer = await pipeline
+    .rotate() // auto-orient using EXIF Orientation; a no-op when absent
+    .resize(maxDimension, maxDimension, { fit: 'inside', withoutEnlargement: true })
+    .jpeg({ quality, mozjpeg: true })
+    .toBuffer();
+
+  cacheRenderedPhoto(cacheKey, outBuffer);
+  return outBuffer;
+}
 
 // Registered before app is ready so the custom scheme behaves like a
 // standard, secure scheme (supports fetch, range requests for large photos).
@@ -64,33 +121,31 @@ function registerPhotoProtocol() {
         return new Response('Forbidden', { status: 403 });
       }
 
-      const wantsThumb = url.searchParams.get('thumb') === '1';
-      if (wantsThumb) {
-        try {
-          const thumb = await exifr.thumbnail(filePath);
-          if (thumb) {
-            return new Response(Buffer.from(thumb), { headers: { 'content-type': 'image/jpeg' } });
-          }
-        } catch {
-          // fall through to full image below
-        }
+      const variant = url.searchParams.get('thumb') === '1' ? 'thumb' : 'full';
+      try {
+        const buffer = await renderPhoto(filePath, variant);
+        return new Response(buffer, { headers: { 'content-type': 'image/jpeg' } });
+      } catch (renderErr) {
+        // Conversion failed for some reason (corrupt/unusual file) - fall
+        // back to the raw bytes rather than showing nothing at all. This
+        // may still fail to render for HEIC/TIFF, but degrades gracefully
+        // for formats Chromium can already display (JPEG/PNG/WebP).
+        const data = await fs.readFile(filePath);
+        const ext = path.extname(filePath).toLowerCase();
+        const mimeMap = {
+          '.jpg': 'image/jpeg',
+          '.jpeg': 'image/jpeg',
+          '.png': 'image/png',
+          '.webp': 'image/webp',
+          '.tif': 'image/tiff',
+          '.tiff': 'image/tiff',
+          '.heic': 'image/heic',
+          '.heif': 'image/heif'
+        };
+        return new Response(data, {
+          headers: { 'content-type': mimeMap[ext] || 'application/octet-stream' }
+        });
       }
-
-      const data = await fs.readFile(filePath);
-      const ext = path.extname(filePath).toLowerCase();
-      const mimeMap = {
-        '.jpg': 'image/jpeg',
-        '.jpeg': 'image/jpeg',
-        '.png': 'image/png',
-        '.webp': 'image/webp',
-        '.tif': 'image/tiff',
-        '.tiff': 'image/tiff',
-        '.heic': 'image/heic',
-        '.heif': 'image/heif'
-      };
-      return new Response(data, {
-        headers: { 'content-type': mimeMap[ext] || 'application/octet-stream' }
-      });
     } catch (err) {
       return new Response('Not found', { status: 404 });
     }
@@ -135,9 +190,9 @@ async function walkDirectory(dir, results, depth = 0) {
 }
 
 /**
- * Extract GPS coordinates + capture date from a single photo, and
- * grab an embedded thumbnail (if any) so the UI stays fast even for
- * large camera originals.
+ * Extract GPS coordinates + capture date from a single photo. The actual
+ * image bytes (thumbnail/full preview) are produced on demand by
+ * renderPhoto() when the renderer requests thumbnailUrl/fullImageUrl.
  */
 async function readPhotoMetadata(filePath) {
   const id = filePath;
@@ -145,7 +200,6 @@ async function readPhotoMetadata(filePath) {
   let lat = null;
   let lon = null;
   let dateTaken = null;
-  let hasEmbeddedThumbnail = false;
 
   try {
     const gps = await exifr.gps(filePath);
@@ -173,13 +227,6 @@ async function readPhotoMetadata(filePath) {
     }
   }
 
-  try {
-    const thumb = await exifr.thumbnail(filePath);
-    hasEmbeddedThumbnail = !!thumb;
-  } catch {
-    hasEmbeddedThumbnail = false;
-  }
-
   allowedPaths.add(filePath);
 
   return {
@@ -190,10 +237,7 @@ async function readPhotoMetadata(filePath) {
     lon,
     dateTaken: dateTaken ? new Date(dateTaken).toISOString() : null,
     hasLocation: lat !== null && lon !== null,
-    // The renderer decides which source to request: an embedded EXIF
-    // thumbnail is small and fast; otherwise it falls back to the
-    // full image served through the mapphoto:// protocol.
-    thumbnailUrl: `mapphoto://photo/${encodeURIComponent(filePath)}?thumb=${hasEmbeddedThumbnail ? '1' : '0'}`,
+    thumbnailUrl: `mapphoto://photo/${encodeURIComponent(filePath)}?thumb=1`,
     fullImageUrl: `mapphoto://photo/${encodeURIComponent(filePath)}`
   };
 }

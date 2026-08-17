@@ -69,9 +69,14 @@ MapPhoto is an [Electron](https://www.electronjs.org/) app:
 
 - The **main process** (`src/main`) handles opening file/folder dialogs,
   walking directories, and extracting EXIF GPS/date metadata with
-  [`exifr`](https://github.com/MikeKovarik/exifr). It serves the actual
-  photo bytes to the UI through a sandboxed custom `mapphoto://` protocol
-  that only allows files the user has explicitly selected.
+  [`exifr`](https://github.com/MikeKovarik/exifr). It serves photo bytes to
+  the UI through a sandboxed custom `mapphoto://` protocol that only allows
+  files the user has explicitly selected. Every photo is decoded,
+  auto-rotated (from EXIF orientation), downscaled, and re-encoded as JPEG
+  on the fly with [`sharp`](https://sharp.pixelplumbing.com/) before being
+  served — HEIC/HEIF (via [`heic-convert`](https://github.com/catdad-experiments/heic-convert)
+  first) and TIFF are converted too, since Chromium can't render either
+  format directly in an `<img>` tag.
 - The **renderer** (`src/renderer`) is a Leaflet map plus a sidebar, talking
   to the main process only through a minimal, explicit API exposed via a
   `contextBridge` preload script (`src/preload`) — the renderer has no
